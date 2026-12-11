@@ -43,7 +43,7 @@ jobs:
 
       - name: Configure CMake with Python bindings
         run: |
-          cmake -B ${{github.workspace}}/build_pybind \
+          cmake -B ${{github.workspace}}/build_pybind -G Ninja \
             -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
             -DBUILD_WITH_UTILITY_APPLICATION=ON \
             -DBUILD_WITH_PYBIND=ON

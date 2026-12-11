@@ -35,7 +35,7 @@ jobs:
       - name: Configure CMake
         # Use the same oneTBB as the Homebrew dependencies in the DMG.
         run: |
-          cmake -B ${{github.workspace}}/build \
+          cmake -B ${{github.workspace}}/build -G Ninja \
             -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
             -DBUILD_WITH_BUNDLED_ONETBB=OFF \
             -DBUILD_WITH_UTILITY_APPLICATION=ON \

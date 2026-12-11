@@ -19,8 +19,14 @@ rem ============================================================
 set "REPO_ROOT=%~dp0"
 if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
 
-set "BUILD_DIR=%REPO_ROOT%\build\bin\RelWithDebInfo"
-if not exist "%BUILD_DIR%" set "BUILD_DIR=%REPO_ROOT%\build\bin\Release"
+rem Ninja builds put binaries directly in bin; Visual Studio builds put them in bin\<config>.
+rem ninja.build file is present only for Ninja project so this script can be used even if user uses default Visual Studio generator on Windows
+if exist "%REPO_ROOT%\build\build.ninja" (
+    set "BUILD_DIR=%REPO_ROOT%\build\bin"
+) else (
+    set "BUILD_DIR=%REPO_ROOT%\build\bin\RelWithDebInfo"
+    if not exist "!BUILD_DIR!" set "BUILD_DIR=%REPO_ROOT%\build\bin\Release"
+)
 
 set "PROJ_DB_SRC=%REPO_ROOT%\build\3rd_binary\PROJ\install_proj\share\proj\proj.db"
 

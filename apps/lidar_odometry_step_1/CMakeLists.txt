@@ -23,6 +23,7 @@ set(SOURCES
   lidar_odometry_utils.h lidar_odometry_utils.cpp
   lidar_odometry_utils_optimizers.cpp
   lidar_odometry.cpp lidar_odometry.h
+  pose_chain_solver.h pose_chain_solver.cpp
   points_global_spill.h points_global_spill.cpp
   output_folders.h output_folders.cpp
   ${RECORDING_SOURCE_CORE_FILES}

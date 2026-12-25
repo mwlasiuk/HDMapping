@@ -1104,18 +1104,8 @@ void optimize_lidar_odometry(
     double w_motion_model_y = 1.0 / (lidar_odometry_motion_model_y_1_sigma_m * lidar_odometry_motion_model_y_1_sigma_m);
     double w_motion_model_z = 1.0 / (lidar_odometry_motion_model_z_1_sigma_m * lidar_odometry_motion_model_z_1_sigma_m);
 
-    std::vector<Eigen::Triplet<double>> tripletListA;
-    std::vector<Eigen::Triplet<double>> tripletListP;
-    std::vector<Eigen::Triplet<double>> tripletListB;
-
-    tripletListA.reserve(6);
-    tripletListP.reserve(6);
-    tripletListB.reserve(6);
-
-    Eigen::MatrixXd AtPAndt(intermediate_trajectory.size() * 6, intermediate_trajectory.size() * 6);
-    AtPAndt.setZero();
-    Eigen::MatrixXd AtPBndt(intermediate_trajectory.size() * 6, 1);
-    AtPBndt.setZero();
+    PoseChainSolver& solver = hessian_chunks.solver;
+    solver.reset(intermediate_trajectory.size());
 
     // Pre-compute TaitBryanPose conversions with sin/cos for all trajectory poses
     std::vector<TaitBryanPoseWithTrig> tait_bryan_poses;
@@ -1215,9 +1205,8 @@ void optimize_lidar_odometry(
     {
         for (size_t p = 0; p < num_poses; ++p)
         {
-            const int c = p * 6;
-            AtPAndt.block<6, 6>(c, c) += chunk_AtPA[chunk][p];
-            AtPBndt.block<6, 1>(c, 0) -= chunk_AtPB[chunk][p];
+            solver.diagonal(p) += chunk_AtPA[chunk][p];
+            solver.rhs(p) -= chunk_AtPB[chunk][p];
         }
     }
     HDMAP_ZONE_END(hessian_sum);
@@ -1325,102 +1314,33 @@ void optimize_lidar_odometry(
             w_motion_model_fi * cauchy(relative_pose_measurement_odo(4, 0), 1), // 100000000, //
             w_motion_model_ka * cauchy(relative_pose_measurement_odo(5, 0), 1));
 
-        int ic_1 = odo_edges[i].first * 6;
-        int ic_2 = odo_edges[i].second * 6;
-
-        for (int row = 0; row < 6; row++)
-        {
-            for (int col = 0; col < 6; col++)
-            {
-                AtPAndt(ic_1 + row, ic_1 + col) += AtPAodo(row, col);
-                AtPAndt(ic_1 + row, ic_2 + col) += AtPAodo(row, col + 6);
-                AtPAndt(ic_2 + row, ic_1 + col) += AtPAodo(row + 6, col);
-                AtPAndt(ic_2 + row, ic_2 + col) += AtPAodo(row + 6, col + 6);
-            }
-        }
-
-        for (int row = 0; row < 6; row++)
-        {
-            AtPBndt(ic_1 + row, 0) -= AtPBodo(row, 0);
-            AtPBndt(ic_2 + row, 0) -= AtPBodo(row + 6, 0);
-        }
+        const size_t first = odo_edges[i].first;
+        const size_t second = odo_edges[i].second; // always first + 1
+        solver.diagonal(first) += AtPAodo.block<6, 6>(0, 0);
+        solver.below_diagonal(first) += AtPAodo.block<6, 6>(6, 0);
+        solver.diagonal(second) += AtPAodo.block<6, 6>(6, 6);
+        solver.rhs(first) -= AtPBodo.segment<6>(0);
+        solver.rhs(second) -= AtPBodo.segment<6>(6);
     }
 
-    int ic = 0;
-    int ir = tripletListB.size();
-    tripletListA.emplace_back(ir, ic * 6 + 0, 1);
-    tripletListA.emplace_back(ir + 1, ic * 6 + 1, 1);
-    tripletListA.emplace_back(ir + 2, ic * 6 + 2, 1);
-    tripletListA.emplace_back(ir + 3, ic * 6 + 3, 1);
-    tripletListA.emplace_back(ir + 4, ic * 6 + 4, 1);
-    tripletListA.emplace_back(ir + 5, ic * 6 + 5, 1);
+    // the first pose stays where it is
+    PoseChainSolver::Segment w_fix_origin;
+    w_fix_origin << 1.0 / (lidar_odometry_motion_model_fix_origin_x_1_sigma_m * lidar_odometry_motion_model_fix_origin_x_1_sigma_m),
+        1.0 / (lidar_odometry_motion_model_fix_origin_y_1_sigma_m * lidar_odometry_motion_model_fix_origin_y_1_sigma_m),
+        1.0 / (lidar_odometry_motion_model_fix_origin_z_1_sigma_m * lidar_odometry_motion_model_fix_origin_z_1_sigma_m),
+        1.0 / (lidar_odometry_motion_model_fix_origin_om_1_sigma_deg * lidar_odometry_motion_model_fix_origin_om_1_sigma_deg),
+        1.0 / (lidar_odometry_motion_model_fix_origin_fi_1_sigma_deg * lidar_odometry_motion_model_fix_origin_fi_1_sigma_deg),
+        1.0 / (lidar_odometry_motion_model_fix_origin_ka_1_sigma_deg * lidar_odometry_motion_model_fix_origin_ka_1_sigma_deg);
+    if (num_poses > 0)
+        solver.diagonal(0).diagonal() += w_fix_origin;
 
-    tripletListP.emplace_back(
-        ir, ir, 1.0 / (lidar_odometry_motion_model_fix_origin_x_1_sigma_m * lidar_odometry_motion_model_fix_origin_x_1_sigma_m));
-    tripletListP.emplace_back(
-        ir + 1, ir + 1, 1.0 / (lidar_odometry_motion_model_fix_origin_y_1_sigma_m * lidar_odometry_motion_model_fix_origin_y_1_sigma_m));
-    tripletListP.emplace_back(
-        ir + 2, ir + 2, 1.0 / (lidar_odometry_motion_model_fix_origin_z_1_sigma_m * lidar_odometry_motion_model_fix_origin_z_1_sigma_m));
-    tripletListP.emplace_back(
-        ir + 3,
-        ir + 3,
-        1.0 / (lidar_odometry_motion_model_fix_origin_om_1_sigma_deg * lidar_odometry_motion_model_fix_origin_om_1_sigma_deg));
-    tripletListP.emplace_back(
-        ir + 4,
-        ir + 4,
-        1.0 / (lidar_odometry_motion_model_fix_origin_fi_1_sigma_deg * lidar_odometry_motion_model_fix_origin_fi_1_sigma_deg));
-    tripletListP.emplace_back(
-        ir + 5,
-        ir + 5,
-        1.0 / (lidar_odometry_motion_model_fix_origin_ka_1_sigma_deg * lidar_odometry_motion_model_fix_origin_ka_1_sigma_deg));
+    for (size_t p = 0; p < num_poses; ++p)
+        solver.diagonal(p).diagonal().array() += lm_factor;
 
-    tripletListB.emplace_back(ir, 0, 0);
-    tripletListB.emplace_back(ir + 1, 0, 0);
-    tripletListB.emplace_back(ir + 2, 0, 0);
-    tripletListB.emplace_back(ir + 3, 0, 0);
-    tripletListB.emplace_back(ir + 4, 0, 0);
-    tripletListB.emplace_back(ir + 5, 0, 0);
-
-    Eigen::SparseMatrix<double> matA(tripletListB.size(), intermediate_trajectory.size() * 6);
-    Eigen::SparseMatrix<double> matP(tripletListB.size(), tripletListB.size());
-    Eigen::SparseMatrix<double> matB(tripletListB.size(), 1);
-
-    matA.setFromTriplets(tripletListA.begin(), tripletListA.end());
-    matP.setFromTriplets(tripletListP.begin(), tripletListP.end());
-    matB.setFromTriplets(tripletListB.begin(), tripletListB.end());
-
-    Eigen::SparseMatrix<double> AtPA(intermediate_trajectory.size() * 6, intermediate_trajectory.size() * 6);
-    Eigen::SparseMatrix<double> AtPB(intermediate_trajectory.size() * 6, 1);
-
-    {
-        Eigen::SparseMatrix<double> AtP = matA.transpose() * matP;
-        AtPA = (AtP)*matA;
-        AtPB = (AtP)*matB;
-    }
-
-    tripletListA.clear();
-    tripletListP.clear();
-    tripletListB.clear();
-
-    AtPA += AtPAndt.sparseView();
-    AtPB += AtPBndt.sparseView();
-
-    Eigen::SparseMatrix<double> AtPA_I(intermediate_trajectory.size() * 6, intermediate_trajectory.size() * 6);
-    AtPA_I.setIdentity();
-    AtPA_I *= lm_factor;
-    AtPA += (AtPA_I);
-
-    Eigen::SimplicialCholesky<Eigen::SparseMatrix<double>> solver(AtPA);
-    Eigen::SparseMatrix<double> x = solver.solve(AtPB);
-    std::vector<double> h_x;
-    h_x.reserve(intermediate_trajectory.size() * 6);
-
-    for (int k = 0; k < x.outerSize(); ++k)
-        for (Eigen::SparseMatrix<double>::InnerIterator it(x, k); it; ++it)
-            h_x.push_back(it.value());
+    const Eigen::VectorXd& h_x = solver.solve();
 
     delta = 1000000.0;
-    if (h_x.size() == 6 * intermediate_trajectory.size())
+    if ((h_x.array() != 0.0).all()) // an update with a zero in it is not applied
     {
         int counter = 0;
 

@@ -23,6 +23,7 @@
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
 #include "output_folders.h"
+#include "pose_chain_solver.h"
 
 #include <Core/ndt.h>
 #include <Core/structures.h>
@@ -529,12 +530,13 @@ bool save_poses(const std::string& file_name, const std::vector<Eigen::Affine3d>
 
 fs::path get_next_result_path(const std::string& working_directory);
 
-//! Per-chunk, per-pose sums of the normal equations in optimize_lidar_odometry. The caller keeps one per run: its memory
-//! is reused from one iteration to the next and is never shared between two runs.
+//! Per-chunk, per-pose sums of the normal equations in optimize_lidar_odometry, and their solver. The caller keeps one
+//! per run: its memory is reused from one iteration to the next and is never shared between two runs.
 struct LidarOdometryHessianChunks
 {
     std::vector<std::vector<Eigen::Matrix<double, 6, 6, Eigen::RowMajor>>> AtPA;
     std::vector<std::vector<Eigen::Matrix<double, 6, 1>>> AtPB;
+    PoseChainSolver solver;
 };
 
 // this function performs main LiDAR odometry calculations

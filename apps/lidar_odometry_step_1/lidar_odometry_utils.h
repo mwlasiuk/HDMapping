@@ -23,6 +23,7 @@
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
 #include "output_folders.h"
+#include "point_to_point_sums.h"
 #include "pose_chain_solver.h"
 
 #include <Core/ndt.h>
@@ -534,8 +535,7 @@ fs::path get_next_result_path(const std::string& working_directory);
 //! per run: its memory is reused from one iteration to the next and is never shared between two runs.
 struct LidarOdometryHessianChunks
 {
-    std::vector<std::vector<Eigen::Matrix<double, 6, 6, Eigen::RowMajor>>> AtPA;
-    std::vector<std::vector<Eigen::Matrix<double, 6, 1>>> AtPB;
+    std::vector<PointToPointSums> sums;
     PoseChainSolver solver;
 };
 

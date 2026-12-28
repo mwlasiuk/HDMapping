@@ -756,6 +756,8 @@ void optimize_lidar_odometry(
     std::vector<Eigen::Affine3d>& intermediate_trajectory_motion_model,
     bool multithread,
     double& delta,
+    double& max_translation_change_m,
+    double& max_rotation_change_rad,
     double lm_factor,
     TaitBryanPose motion_model_correction,
     double lidar_odometry_motion_model_x_1_sigma_m,
@@ -1066,9 +1068,13 @@ void optimize_lidar_odometry(
     const Eigen::VectorXd& h_x = solver.solve();
 
     delta = 1000000.0;
+    max_translation_change_m = 1000000.0;
+    max_rotation_change_rad = 1000000.0;
     if ((h_x.array() != 0.0).all()) // an update with a zero in it is not applied
     {
         int counter = 0;
+        max_translation_change_m = 0.0;
+        max_rotation_change_rad = 0.0;
 
         for (size_t i = 0; i < intermediate_trajectory.size(); i++)
         {
@@ -1086,8 +1092,15 @@ void optimize_lidar_odometry(
 
             // spdlog::info("(p1 - p2).norm() {}", (p1 - p2).norm());
 
+            // an update rejected below counts too: the window has not converged
+            const Eigen::Affine3d updated = affine_matrix_from_pose_tait_bryan(pose);
+            const Eigen::Matrix3d rotation_change = intermediate_trajectory[i].linear().transpose() * updated.linear();
+            max_translation_change_m =
+                std::max(max_translation_change_m, (updated.translation() - intermediate_trajectory[i].translation()).norm());
+            max_rotation_change_rad = std::max(max_rotation_change_rad, Eigen::AngleAxisd(rotation_change).angle());
+
             if ((p1 - p2).norm() < 1.0)
-                intermediate_trajectory[i] = affine_matrix_from_pose_tait_bryan(pose);
+                intermediate_trajectory[i] = updated;
             else
                 spdlog::warn("big jump on trajectory: {}", (p1 - p2).norm());
         }
@@ -1664,6 +1677,7 @@ bool process_worker_step_lidar_odometry_core(
     std::vector<Point3Di>& intermediate_points,
     int& iter_end,
     double& delta,
+    bool& converged,
     double& lm_factor,
     LidarOdometryHessianChunks& hessian_chunks)
 {
@@ -1853,6 +1867,8 @@ bool process_worker_step_lidar_odometry_core(
 
         iter_end = iter;
         delta = 100000.0;
+        double max_translation_change_m = 0.0;
+        double max_rotation_change_rad = 0.0;
         optimize_lidar_odometry(
             intermediate_points,
             point_buckets,
@@ -1860,6 +1876,8 @@ bool process_worker_step_lidar_odometry_core(
             worker_data.intermediate_trajectory_motion_model,
             params.useMultithread,
             delta, /*add_pitch_roll_constraint, worker_data[i].imu_roll_pitch,*/
+            max_translation_change_m,
+            max_rotation_change_rad,
             lm_factor,
             params.motion_model_correction,
             params.lidar_odometry_motion_model_x_1_sigma_m,
@@ -1884,7 +1902,11 @@ bool process_worker_step_lidar_odometry_core(
             table_buckets_nv_indoor,
             table_buckets_nv_outdoor,
             hessian_chunks);
-        if (delta < params.convergence_delta_threshold)
+        // std::max drops a NaN, delta keeps it: a NaN update never counts as converged
+        converged = delta < params.convergence_delta_threshold ||
+            (std::isfinite(delta) && max_translation_change_m < params.convergence_translation_threshold_m &&
+             max_rotation_change_rad < params.convergence_rotation_threshold_rad);
+        if (converged)
         {
             // spdlog::info("finished at iteration {}/{}", iter + 1, params.nr_iter);
             break;
@@ -2234,6 +2256,7 @@ static bool compute_step_2_impl(
 
             int iter_end = 0;
             double delta = 100000.0;
+            bool converged = false;
             double lm_factor = 1.0;
 
             HDMAP_ZONE_END(before_iter);
@@ -2260,6 +2283,7 @@ static bool compute_step_2_impl(
                     intermediate_points,
                     iter_end,
                     delta,
+                    converged,
                     lm_factor,
                     hessian_chunks);
                 elapsed_seconds_process_worker_step_lidar_odometry_core =
@@ -2271,7 +2295,7 @@ static bool compute_step_2_impl(
             total_iterations += iter_end + 1;
             total_optimization_time_seconds = stopwatch_worker.elapsed().count();
 
-            if (delta > params.convergence_delta_threshold)
+            if (!converged)
                 spdlog::info(
                     "finished optimizing (since start : {:.3f} [s]) - {} / {} at iteration {} / {} in (load vector "
                     "{:.3f} [s], step1 {:.3f} [s], step2 {:.3f} [s], odometry {:.3f} [s]) with acc_distance {:.3f}[m], delta {:e}!!!",
@@ -2289,7 +2313,7 @@ static bool compute_step_2_impl(
             else
                 spdlog::info(
                     "finished optimizing (since start : {:.3f} [s]) - {} / {} at iteration {} / {} in (load vector "
-                    "{:.3f} [s], step1 {:.3f} [s], step2 {:.3f} [s], odometry {:.3f} [s]) with acc_distance {:.3f}[m], delta<{:.1e} "
+                    "{:.3f} [s], step1 {:.3f} [s], step2 {:.3f} [s], odometry {:.3f} [s]) with acc_distance {:.3f}[m], delta {:e} "
                     "(converged)",
                     total_optimization_time_seconds,
                     i + 1,
@@ -2301,7 +2325,7 @@ static bool compute_step_2_impl(
                     elapsed_seconds_process_worker_step_2,
                     elapsed_seconds_process_worker_step_lidar_odometry_core,
                     acc_distance,
-                    params.convergence_delta_threshold);
+                    delta);
 
             loProgress.store((float)(i + 1) / worker_data.size());
 

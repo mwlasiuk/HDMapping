@@ -200,7 +200,11 @@ struct LidarOdometryParams
     double max_distance_lidar = 70.0; // I am not processing data above dist distance in lidar odometry
     int threshold_initial_points = 10000;
     int threshold_nr_poses = 20;
-    double convergence_delta_threshold = 1e-12; // convergence threshold for optimization
+    // A window has converged when an iteration moves every pose by less than both of these ...
+    double convergence_translation_threshold_m = 0.0000025;
+    double convergence_rotation_threshold_rad = 0.0000025;
+    // ... or when the sum of the absolute pose updates (m and rad together) is below this one
+    double convergence_delta_threshold = 1e-12;
     double convergence_delta_threshold_outer_rgd = 1e-6;
 
     // lidar odometry debug info
@@ -545,6 +549,7 @@ struct LidarOdometryHessianChunks
 };
 
 // this function performs main LiDAR odometry calculations
+//! max_translation_change_m, max_rotation_change_rad: the largest change of any pose in this iteration
 void optimize_lidar_odometry(
     std::vector<Point3Di>& intermediate_points,
     const std::vector<PointBuckets>& point_buckets,
@@ -552,6 +557,8 @@ void optimize_lidar_odometry(
     std::vector<Eigen::Affine3d>& intermediate_trajectory_motion_model,
     bool useMultithread,
     double& delta,
+    double& max_translation_change_m,
+    double& max_rotation_change_rad,
     double lm_factor,
     TaitBryanPose motion_model_correction,
     double lidar_odometry_motion_model_x_1_sigma_m,
@@ -661,6 +668,7 @@ bool process_worker_step_lidar_odometry_core(
     std::vector<Point3Di>& intermediate_points,
     int& iter_end,
     double& delta,
+    bool& converged,
     double& lm_factor,
     LidarOdometryHessianChunks& hessian_chunks);
 
